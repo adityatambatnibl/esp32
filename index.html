@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vibration dashboard</title>
+<style>
+:root{color-scheme:light;--bg:#f4f5f6;--card:#fff;--ink:#191919;--mut:#666;--line:#e2e2e2;--s1:#257de0;--s2:#f47230;--bad:#dc3c3d}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101010;--card:#191919;--ink:#efefef;--mut:#9c9c9c;--line:#333;--s1:#338ced;--s2:#e76624}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,"Segoe UI",Arial,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:16px;display:grid;gap:14px}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:0 0 2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+.mut{color:var(--mut);font-size:14px}.big{font-size:30px;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input,select,button,.btn{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--mut);border-radius:7px;padding:8px 11px;min-height:42px}
+input{flex:1 1 200px;min-width:0}button,.btn{cursor:pointer;text-decoration:none}
+select{max-width:100%}
+.warn{border:2px solid var(--bad)}
+.chart{position:relative;margin-top:8px}.chart svg{display:block;width:100%;height:230px;touch-action:pan-y}
+.tip{position:absolute;top:0;pointer-events:none;background:var(--card);border:1px solid var(--mut);border-radius:6px;padding:5px 8px;font-size:13px;white-space:nowrap}
+.key{display:inline-block;width:16px;height:3px;border-radius:2px;margin:0 5px 3px 0}
+text{fill:var(--mut);font-size:12px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--line)}
+th{font-size:14px;color:var(--mut);font-weight:500}td{font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+label{display:block;font-size:14px;color:var(--mut);margin-top:12px}label input{display:block;width:100%;margin-top:4px;font-size:16px}
+#login{max-width:520px}#login button{margin-top:16px}
+</style></head><body><main>
+<div class="row" style="justify-content:space-between"><div><h1>Vibration dashboard</h1><div class="mut" id="status"></div></div><div class="row"><button id="wifi" aria-expanded="false" aria-controls="wifiBox">WiFi</button><button id="logout" hidden>Log out</button></div></div>
+<div class="card" id="wifiBox" hidden><h2>Connect the ESP32 to a WiFi</h2><ol style="margin:8px 0;padding-left:22px"><li>If the ESP32 is already on a WiFi, hold its <b>BOOT</b> button for 3 seconds. If not, wait 1 minute.</li><li>On this device, join the WiFi <b>Vibration-Setup</b>. Password: <b>vibration123</b>. Stay on it, even if it says no internet.</li><li>Press the button below, tap your WiFi, type its password and press Connect.</li><li>Go back to your normal WiFi.</li></ol><a class="btn" href="http://192.168.4.1/" target="_blank" rel="noopener" style="display:inline-block">Choose WiFi</a><div class="mut" style="margin-top:8px">The button works only while you are on Vibration-Setup.</div></div>
+<div class="card warn" id="warn" role="alert" hidden></div>
+<form class="card" id="login" hidden><h2>Log in</h2>
+<label>Supabase project URL<input id="url" required placeholder="https://xxxx.supabase.co" autocomplete="off"></label>
+<label>Publishable key<input id="key" required placeholder="sb_publishable_..." autocomplete="off"></label>
+<label>Email<input id="email" type="email" required autocomplete="username"></label>
+<label>Password<input id="pass" type="password" required autocomplete="current-password"></label>
+<button>Log in</button></form>
+<div id="app" hidden style="display:grid;gap:14px">
+<div class="card"><h2>What are you measuring now?</h2>
+<div class="mut">New records are saved under this name. The ESP32 gets it in about 10 seconds.</div>
+<form class="row" id="nameForm" style="margin-top:8px"><input id="name" maxlength="24" list="names" aria-label="Bearing or machine name" placeholder="Example: Motor 1 front bearing"><datalist id="names"></datalist><button>Save name</button></form>
+<div class="mut" id="nameMsg" role="status"></div></div>
+<div class="tiles">
+<div class="card"><div class="mut">Vibration now</div><div class="big" id="rms">-</div><div class="mut">g RMS, 10 to 2000 Hz</div></div>
+<div class="card"><div class="mut">Highest hit now</div><div class="big" id="peak">-</div><div class="mut">g peak</div></div>
+<div class="card"><div class="mut">Strongest frequency</div><div class="big" id="hz">-</div><div class="mut">Hz</div></div>
+<div class="card"><div class="mut">Waiting in ESP32</div><div class="big" id="wait">-</div><div class="mut">records not sent yet</div></div>
+</div>
+<div class="card"><h2>Live, last 5 minutes</h2><div class="mut">Vibration in g RMS, since this page was opened</div><div class="chart" id="live"></div></div>
+<div class="card"><h2>History</h2>
+<div class="row" style="margin-top:8px"><select id="range" aria-label="Time range"><option value="1">Last 1 hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option><option value="8760">Last 1 year</option></select>
+<select id="filter" aria-label="Bearing or machine"><option value="">All names</option></select><button id="csv">Download CSV for Excel</button></div>
+<div class="mut" id="csvMsg" role="status"></div>
+<div class="mut" style="margin-top:10px"><span class="key" style="background:var(--s1)"></span>Average &nbsp; <span class="key" style="background:var(--s2)"></span>Highest &nbsp; (g RMS)</div>
+<div class="chart" id="hist"></div></div>
+<div class="card"><h2>Compare</h2><div class="mut">Same time range as History. Compare only at the same RPM and load.</div>
+<div class="scroll"><table><thead><tr><th>Name</th><th>Average, g RMS</th><th>Highest, g RMS</th><th>Records</th></tr></thead><tbody id="cmp"></tbody></table></div></div>
+</div></main><script>
+const $=i=>document.getElementById(i);
+const two=n=>String(n).padStart(2,'0');
+const clock=(t,long)=>{const d=new Date(t*1000);const hm=two(d.getHours())+':'+two(d.getMinutes());return long?two(d.getDate())+'/'+two(d.getMonth()+1)+' '+hm:hm};
+// Draws lines. pts = [time, value, value2]
+const draw=(el,pts,t0,t1,cols,gap,long,empty)=>{
+ const W=Math.max(el.clientWidth,260),H=230,L=46,R=12,T=10,B=26;
+ if(!pts.length){el.innerHTML='<p class="mut">'+empty+'</p>';return}
+ let top=0;pts.forEach(p=>{for(let i=1;i<=cols.length;i++)top=Math.max(top,p[i])});
+ const raw=Math.max(top*1.1,0.02)/4,mag=Math.pow(10,Math.floor(Math.log10(raw)));
+ const step=[1,2,2.5,5,10].map(m=>m*mag).find(s=>s>=raw*0.999);
+ const max=step*4,dec=Math.max(0,Math.min(3,2-Math.floor(Math.log10(step))-1+(step/mag===2.5?1:0)));
+ const X=t=>L+(t-t0)/(t1-t0)*(W-L-R),Y=v=>H-B-v/max*(H-T-B);
+ let s='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Vibration chart in g RMS">';
+ for(let i=0;i<=4;i++){const y=Y(step*i);s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'" stroke="var(--line)"/><text x="'+(L-7)+'" y="'+(y+4)+'" text-anchor="end">'+(step*i).toFixed(dec)+'</text>'}
+ const nt=W<520?2:4;
+ for(let i=0;i<=nt;i++){const t=t0+(t1-t0)*i/nt;s+='<text x="'+X(t)+'" y="'+(H-6)+'" text-anchor="'+(i===0?'start':i===nt?'end':'middle')+'">'+clock(t,long)+'</text>'}
+ cols.forEach((c,k)=>{let d='',dots='';pts.forEach((p,i)=>{const a=i>0&&p[0]-pts[i-1][0]<=gap,b=i<pts.length-1&&pts[i+1][0]-p[0]<=gap;
+  d+=(a?'L':'M')+X(p[0]).toFixed(1)+' '+Y(p[k+1]).toFixed(1);
+  if(!a&&!b)dots+='<circle cx="'+X(p[0])+'" cy="'+Y(p[k+1])+'" r="4" fill="'+c+'"/>'});
+  s+='<path d="'+d+'" fill="none" stroke="'+c+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'+dots});
+ s+='<line class="x" y1="'+T+'" y2="'+(H-B)+'" stroke="var(--mut)" visibility="hidden"/></svg><div class="tip" hidden></div>';
+ el.innerHTML=s;
+ const svg=el.firstChild,tip=el.lastChild,line=svg.querySelector('.x');
+ svg.onpointermove=e=>{const b=svg.getBoundingClientRect(),mx=(e.clientX-b.left)*W/b.width;
+  let q=pts[0];pts.forEach(p=>{if(Math.abs(X(p[0])-mx)<Math.abs(X(q[0])-mx))q=p});
+  const x=X(q[0]);line.setAttribute('x1',x);line.setAttribute('x2',x);line.setAttribute('visibility','visible');
+  tip.hidden=false;tip.textContent=clock(q[0],long)+'   '+(cols.length>1?'Average '+q[1].toFixed(3)+'   Highest '+q[2].toFixed(3):q[1].toFixed(3))+' g';
+  tip.style.left=Math.max(0,Math.min(x*b.width/W+8,b.width-tip.offsetWidth))+'px'};
+ svg.onpointerleave=()=>{tip.hidden=true;line.setAttribute('visibility','hidden')};
+};
+
+const store=JSON.parse(localStorage.getItem('vibration')||'{}');
+const keep=()=>localStorage.setItem('vibration',JSON.stringify(store));
+let token='',tokenEnd=0,livePts=[],lastSeen='',nameFilled=false,lastHist=null,running=false,fails=0;
+const warn=t=>{$('warn').hidden=!t;$('warn').textContent=t||''};
+const call=async(path,opt={},auth=true)=>{
+ if(auth&&Date.now()>tokenEnd)await refresh();
+ const c=new AbortController(),k=setTimeout(()=>c.abort(),20000);
+ try{const r=await fetch(store.url+path,{...opt,signal:c.signal,cache:'no-store',headers:{apikey:store.key,'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+token}:{}),...opt.headers}});
+  const x=await r.text(),d=x?JSON.parse(x):null;
+  if(!r.ok){const e=new Error(d&&(d.msg||d.message||d.error_description)||'Error '+r.status);e.status=r.status;throw e}
+  return d}finally{clearTimeout(k)}};
+const setSession=d=>{token=d.access_token;tokenEnd=Date.now()+(d.expires_in-60)*1000;store.refresh=d.refresh_token;keep()};
+let refreshing=null;
+const refresh=()=>refreshing||(refreshing=(async()=>{
+ const saved=JSON.parse(localStorage.getItem('vibration')||'{}');store.refresh=saved.refresh;
+ try{setSession(await call('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:JSON.stringify({refresh_token:store.refresh})},false))}
+ catch(e){if(e.status>=400&&e.status<500&&e.status!==429){logout('Please log in again.')}throw e}
+})().finally(()=>{refreshing=null}));
+const logout=m=>{running=false;token='';tokenEnd=0;delete store.refresh;keep();show(false);warn(m)};
+const show=on=>{$('login').hidden=on;$('app').hidden=!on;$('logout').hidden=!on;if(!on){$('status').textContent='';$('url').value=store.url||'';$('key').value=store.key||''}};
+const isSecret=k=>{if(k.startsWith('sb_secret_'))return true;try{return JSON.parse(atob(k.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).role==='service_role'}catch(e){return false}};
+$('login').onsubmit=async e=>{e.preventDefault();warn('');
+ const key=$('key').value.trim();let url;
+ try{url=new URL($('url').value.trim()).origin}catch(x){return warn('The project URL is wrong. It looks like https://xxxx.supabase.co')}
+ if(isSecret(key))return warn('This is the SECRET key. Never use it here. Copy the publishable key.');
+ store.url=url;store.key=key;
+ try{setSession(await call('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email:$('email').value.trim(),password:$('pass').value})},false));$('pass').value='';start()}
+ catch(x){warn(x.status?'Login failed: '+x.message:'Cannot reach Supabase. Check the project URL and your internet.')}};
+$('wifi').onclick=()=>{const b=$('wifiBox');b.hidden=!b.hidden;$('wifi').setAttribute('aria-expanded',!b.hidden)};
+$('logout').onclick=()=>logout('');
+const drawLive=()=>{const now=Date.now()/1000;livePts=livePts.filter(p=>p[0]>now-300);draw($('live'),livePts,now-300,now,['var(--s1)'],35,false,'Waiting for the ESP32.')};
+const drawHist=()=>{if(lastHist)draw($('hist'),lastHist.points,lastHist.from,lastHist.to,['var(--s1)','var(--s2)'],2.5*Math.max(lastHist.bucket,60),lastHist.to-lastHist.from>90000,'No records in this time range yet.')};
+const ago=s=>s<90?Math.round(s)+' seconds':s<5400?Math.round(s/60)+' minutes':s<172800?Math.round(s/3600)+' hours':Math.round(s/86400)+' days';
+const live=async()=>{if(!running)return;
+ try{const rows=await call('/rest/v1/vibration_device?select=*&order=id&limit=1');fails=0;const d=rows[0];
+  if(!d)warn('This email is not allowed to see the data. Put this email in the SQL file and run it again.');
+  else{const seen=d.last_seen?Date.parse(d.last_seen)/1000:0,old=Date.now()/1000-seen,on=seen&&old<45,ok=on&&d.state==='ok';
+   $('status').textContent='Measuring: '+d.measuring+(seen?'. ESP32 last sent '+ago(Math.max(0,old))+' ago':'');
+   warn(!seen?'The ESP32 has not sent anything yet. Check its Serial Monitor.':!on?'The ESP32 is not sending. Check its power and WiFi.':d.state==='short'?'Sensor short circuit. Unplug the USB cable now and check the wires.':d.state==='wires'?'The sensor signal is wrong. Check the 5 wires. Nothing is being saved.':'');
+   $('rms').textContent=ok?d.rms_g.toFixed(3):'-';$('peak').textContent=ok?d.peak_g.toFixed(2):'-';
+   $('hz').textContent=ok?(d.hz>0?Math.round(d.hz):'None clear'):'-';$('wait').textContent=seen?d.waiting.toLocaleString():'-';
+   if(!nameFilled){nameFilled=true;if(d.measuring!=='No name')$('name').value=d.measuring}
+   if(ok&&d.last_seen!==lastSeen)livePts.push([seen,d.rms_g]);lastSeen=d.last_seen}
+  drawLive()
+ }catch(e){if(running&&++fails>1)warn(e.status?'Supabase error: '+e.message:'No internet, or Supabase is not answering. The values below are old.')}
+ if(running)setTimeout(live,5000)};
+let histNo=0;
+const hist=async()=>{if(!running)return;const no=++histNo,h=+$('range').value,n=$('filter').value||null;
+ const rpc=(f,b)=>call('/rest/v1/rpc/'+f,{method:'POST',body:JSON.stringify(b)});
+ try{const [pts,cmp]=await Promise.all([rpc('vibration_history',{p_hours:h,p_name:n}),rpc('vibration_compare',{p_hours:h})]);if(no!==histNo)return;
+  const to=Date.now()/1000,from=to-h*3600;
+  lastHist={from,to,bucket:h*15,points:pts.map(p=>[Math.min(to,Math.max(from,p.t)),p.avg_g,p.max_g])};drawHist();
+  const all=cmp.map(c=>c.name);if(n&&!all.includes(n))all.push(n);all.sort();
+  const f=$('filter');f.textContent='';f.add(new Option('All names',''));all.forEach(x=>f.add(new Option(x,x)));f.value=n||'';
+  $('names').textContent='';all.forEach(x=>{const o=document.createElement('option');o.value=x;$('names').append(o)});
+  const b=$('cmp');b.textContent='';cmp.forEach(c=>{const r=b.insertRow();[c.name,c.avg_g.toFixed(3),c.max_g.toFixed(3),c.records.toLocaleString()].forEach(v=>{r.insertCell().textContent=v})});
+  if(!cmp.length){const c=b.insertRow().insertCell();c.colSpan=4;c.textContent='No records yet.'}
+ }catch(e){if(!lastHist)$('hist').innerHTML='<p class="mut">History did not load. It will try again.</p>'}};
+$('nameForm').onsubmit=async e=>{e.preventDefault();const n=$('name').value.trim();
+ if(!/^[A-Za-z0-9 _.\/-]{1,24}$/.test(n)){$('nameMsg').textContent='Use only letters, numbers, space and - _ . /';return}
+ $('nameMsg').textContent='Saving...';
+ try{const r=await call('/rest/v1/vibration_device?id=eq.1',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({measuring:n})});
+  $('nameMsg').textContent=r.length?'Saved: '+n+'. Wait 10 seconds before you start.':'Not saved. This email is not allowed.'}catch(x){$('nameMsg').textContent='Not saved. Try again.'}};
+$('csv').onclick=async()=>{const h=+$('range').value,n=$('filter').value;$('csv').disabled=true;
+ try{let from=new Date(Date.now()-h*3600000).toISOString(),out='Date and time,Name,Average g RMS,Highest g RMS,Strongest frequency Hz\r\n',count=0;
+  for(;;){const r=await call('/rest/v1/vibration_records?select=measured_at,name,avg_g,max_g,hz&device_id=eq.1&order=measured_at&limit=1000&measured_at=gt.'+encodeURIComponent(from)+(n?'&name=eq.'+encodeURIComponent(n):''));
+   r.forEach(x=>{const d=new Date(x.measured_at);out+=d.getFullYear()+'-'+two(d.getMonth()+1)+'-'+two(d.getDate())+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())+','+x.name.replace(/^-/,"'-")+','+x.avg_g+','+x.max_g+','+x.hz+'\r\n'});
+   count+=r.length;$('csvMsg').textContent=count.toLocaleString()+' records...';if(!r.length)break;from=r[r.length-1].measured_at}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'text/csv'}));a.download='vibration_records.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+  $('csvMsg').textContent=count.toLocaleString()+' records downloaded.'
+ }catch(e){$('csvMsg').textContent='Download failed. Try again.'}$('csv').disabled=false};
+$('range').onchange=hist;$('filter').onchange=hist;setInterval(hist,60000);
+window.onresize=()=>{if(running){drawLive();drawHist()}};
+const start=()=>{running=true;livePts=[];lastHist=null;nameFilled=false;lastSeen='';show(true);live();hist()};
+if(store.refresh&&store.url&&store.key)start();else show(false);
+</script></body></html>
